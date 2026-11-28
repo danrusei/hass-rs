@@ -22,7 +22,7 @@ pub struct HassRegistryDevice {
     pub model_id: Option<String>,
     pub modified_at: f64,
     pub name_by_user: Option<String>,
-    pub name: String,
+    pub name: Option<String>,
     pub primary_config_entry: Option<String>,
     pub serial_number: Option<String>,
     pub sw_version: Option<String>,

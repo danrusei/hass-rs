@@ -14,6 +14,9 @@ pub struct HassRegistryEntity {
     pub disabled_by: Option<String>,
     pub entity_category: Option<String>,
     pub entity_id: String,
+    /// Removed from the payload by recent Home Assistant versions, `false`
+    /// when absent.
+    #[serde(default)]
     pub has_entity_name: bool,
     pub hidden_by: Option<String>,
     pub icon: Option<String>,
@@ -26,4 +29,30 @@ pub struct HassRegistryEntity {
     pub platform: String,
     pub translation_key: Option<String>,
     pub unique_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An entry as sent by Home Assistant 2026.11, without `has_entity_name`.
+    #[test]
+    fn deserializes_current_home_assistant_payload() {
+        let entity: HassRegistryEntity = serde_json::from_str(
+            r#"{
+                "area_id": null, "categories": {}, "config_entry_id": null,
+                "config_subentry_id": null, "created_at": 1795844263.043143,
+                "device_id": null, "disabled_by": null, "entity_category": null,
+                "entity_id": "input_boolean.hass_rs_test", "hidden_by": null,
+                "icon": null, "id": "6287069ae324215455e25dd0d3035f0a", "labels": [],
+                "modified_at": 1795844263.502846, "name": null, "next_name_part": null,
+                "options": {"conversation": {"should_expose": false}},
+                "original_name": "hass-rs test switch", "platform": "input_boolean",
+                "translation_key": null, "unique_id": "hass_rs_test"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(entity.entity_id, "input_boolean.hass_rs_test");
+        assert!(!entity.has_entity_name);
+    }
 }

@@ -1,84 +1,15 @@
 //! Tests for the automatic reconnection of the websocket connection.
 
+mod mock;
+
 use futures_util::{SinkExt, StreamExt};
 use hass_rs::client::{ConnectionState, HassClient, ReconnectOptions};
+use mock::*;
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout, Instant};
+use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{accept_async, WebSocketStream};
-
-const AUTH_REQUIRED: &str = r#"{"type":"auth_required","ha_version":"2021.3.0"}"#;
-const AUTH_OK: &str = r#"{"type":"auth_ok","ha_version":"2021.3.0"}"#;
-
-const STATES: &str = r#"[{
-    "entity_id": "light.kitchen",
-    "state": "on",
-    "attributes": {},
-    "last_changed": "2024-02-15T11:13:02.291378+00:00",
-    "last_updated": "2024-02-15T11:13:02.291378+00:00",
-    "context": null
-}]"#;
-
-/// Reconnection tuned for a test: fast retries, no heartbeat unless asked for.
-fn fast_options() -> ReconnectOptions {
-    ReconnectOptions {
-        initial_delay: Duration::from_millis(50),
-        max_delay: Duration::from_millis(200),
-        heartbeat_interval: None,
-        handshake_timeout: Duration::from_secs(2),
-        write_timeout: Duration::from_secs(2),
-        ..ReconnectOptions::default()
-    }
-}
-
-async fn bind() -> (TcpListener, String) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}", listener.local_addr().unwrap());
-    (listener, url)
-}
-
-/// Server side of the auth handshake, returns the raw auth message.
-async fn handshake(ws: &mut WebSocketStream<TcpStream>) -> String {
-    ws.send(Message::Text(AUTH_REQUIRED.into())).await.unwrap();
-    let auth = ws
-        .next()
-        .await
-        .unwrap()
-        .unwrap()
-        .to_text()
-        .unwrap()
-        .to_owned();
-    ws.send(Message::Text(AUTH_OK.into())).await.unwrap();
-    auth
-}
-
-fn id_of(text: &str) -> u64 {
-    serde_json::from_str::<serde_json::Value>(text).unwrap()["id"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("no id in {text}"))
-}
-
-fn event_json(id: u64) -> String {
-    format!(
-        r#"{{"id":{id},"type":"event","event":{{
-            "event_type":"state_changed",
-            "data":{{"entity_id":"light.kitchen","new_state":null,"old_state":null}},
-            "origin":"LOCAL",
-            "time_fired":"2024-02-15T11:13:02.291378+00:00",
-            "context":{{"id":"01HPRMZAWNXKVVPSP11QFJ53HB","parent_id":null,"user_id":null}}
-        }}}}"#
-    )
-}
-
-async fn ack(ws: &mut WebSocketStream<TcpStream>, id: u64) {
-    ws.send(Message::Text(
-        format!(r#"{{"id":{id},"type":"result","success":true,"result":null}}"#).into(),
-    ))
-    .await
-    .unwrap();
-}
 
 /// The client must notice the lost socket, fail the request that was in flight
 /// instead of hanging, reconnect and re-authenticate with the cached token.
@@ -150,90 +81,6 @@ async fn reconnects_and_reauthenticates_after_abrupt_disconnect() {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].entity_id, "light.kitchen");
     assert_eq!(client.connection_state(), ConnectionState::Connected);
-
-    drop(client);
-    let _ = timeout(Duration::from_secs(5), server).await;
-}
-
-/// Event subscriptions must survive a reconnection: the receiver the caller
-/// already holds keeps receiving events from the restored subscription.
-#[tokio::test]
-async fn restores_event_subscriptions_after_reconnect() {
-    let (listener, url) = bind().await;
-    let (drop_tx, drop_rx) = oneshot::channel::<()>();
-
-    let server = tokio::spawn(async move {
-        // First session.
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        handshake(&mut ws).await;
-
-        let msg = ws.next().await.unwrap().unwrap();
-        let text = msg.to_text().unwrap().to_owned();
-        assert!(text.contains(r#""type":"subscribe_events""#), "{text}");
-        let first_session_id = id_of(&text);
-        ack(&mut ws, first_session_id).await;
-
-        // Give the client time to register the subscription, then prove it is
-        // live by sending an event.
-        sleep(Duration::from_millis(100)).await;
-        ws.send(Message::Text(event_json(first_session_id).into()))
-            .await
-            .unwrap();
-
-        drop_rx.await.unwrap();
-        drop(ws);
-
-        // Second session: the subscription must be restored with a new id.
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        handshake(&mut ws).await;
-
-        let msg = ws.next().await.unwrap().unwrap();
-        let text = msg.to_text().unwrap().to_owned();
-        assert!(
-            text.contains(r#""type":"subscribe_events""#),
-            "the subscription was not restored: {text}"
-        );
-        let second_session_id = id_of(&text);
-        assert_ne!(
-            second_session_id, first_session_id,
-            "the restored subscription must use an id of the new session"
-        );
-        ack(&mut ws, second_session_id).await;
-
-        sleep(Duration::from_millis(100)).await;
-        ws.send(Message::Text(event_json(second_session_id).into()))
-            .await
-            .unwrap();
-
-        while let Some(Ok(_)) = ws.next().await {}
-    });
-
-    let client = HassClient::new_with_options(&url, fast_options())
-        .await
-        .unwrap();
-    client.auth_with_longlivedtoken("test_token").await.unwrap();
-
-    let mut events = client.subscribe_event("state_changed").await.unwrap();
-    let first = timeout(Duration::from_secs(3), events.recv())
-        .await
-        .expect("no event on the first connection")
-        .expect("subscription receiver closed");
-    assert_eq!(first.event.event_type, "state_changed");
-
-    // Now kill the socket and expect the same receiver to keep working.
-    drop_tx.send(()).unwrap();
-
-    let second = timeout(Duration::from_secs(5), events.recv())
-        .await
-        .expect("no event after the reconnection on the same receiver")
-        .expect("subscription receiver closed");
-    assert_eq!(second.event.event_type, "state_changed");
-    assert_ne!(
-        second.id, first.id,
-        "expected an event of the restored subscription"
-    );
 
     drop(client);
     let _ = timeout(Duration::from_secs(5), server).await;
@@ -592,43 +439,6 @@ async fn unauthenticated_client_closes_when_the_connection_drops() {
         .await
         .expect("a command hung after the client closed");
     assert!(refused.is_err(), "expected an error, got {refused:?}");
-
-    drop(client);
-    let _ = timeout(Duration::from_secs(5), server).await;
-}
-
-/// An event that follows the subscribe acknowledgement with no delay must still
-/// be delivered: the subscription is registered before the command is sent, so
-/// the acknowledgement cannot arrive before the route exists.
-#[tokio::test]
-async fn events_arriving_with_the_acknowledgement_are_delivered() {
-    let (listener, url) = bind().await;
-
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        handshake(&mut ws).await;
-
-        let msg = ws.next().await.unwrap().unwrap();
-        let id = id_of(msg.to_text().unwrap());
-        ack(&mut ws, id).await;
-        // No sleep: the event races the acknowledgement on purpose.
-        ws.send(Message::Text(event_json(id).into())).await.unwrap();
-
-        while let Some(Ok(_)) = ws.next().await {}
-    });
-
-    let client = HassClient::new_with_options(&url, fast_options())
-        .await
-        .unwrap();
-    client.auth_with_longlivedtoken("test_token").await.unwrap();
-
-    let mut events = client.subscribe_event("state_changed").await.unwrap();
-    let event = timeout(Duration::from_secs(3), events.recv())
-        .await
-        .expect("the event sent with the acknowledgement was lost")
-        .expect("subscription receiver closed");
-    assert_eq!(event.event.event_type, "state_changed");
 
     drop(client);
     let _ = timeout(Duration::from_secs(5), server).await;

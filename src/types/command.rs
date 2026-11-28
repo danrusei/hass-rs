@@ -74,5 +74,34 @@ pub(crate) struct CallService {
     pub(crate) msg_type: String,
     pub(crate) domain: String,
     pub(crate) service: String,
+    /// Home Assistant rejects `"service_data": null`, so it is left out instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) service_data: Option<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_service_without_data_omits_service_data() {
+        let cmd = Command::CallService(CallService {
+            id: 7,
+            msg_type: "call_service".to_owned(),
+            domain: "homeassistant".to_owned(),
+            service: "restart".to_owned(),
+            service_data: None,
+        });
+        let json: Value =
+            serde_json::from_str(cmd.into_tungstenite_message().to_text().unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": 7,
+                "type": "call_service",
+                "domain": "homeassistant",
+                "service": "restart",
+            })
+        );
+    }
 }
