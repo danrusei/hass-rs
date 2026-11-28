@@ -23,7 +23,27 @@ docker run -d --name="home-assistant" -v /PATH_TO_YOUR_CONFIG:/config -v /etc/lo
   * `cargo run --example get_cmds`
   * `cargo run --example call_service`
   * `cargo run --example subscribe_event`
-  * `cargo run --example get_cmds_async_std --features use-async-std --no-default-features` - example with **async-std** runtime
+
+## Running the tests
+
+`cargo test` runs the unit tests and the tests against a scripted mock server.
+
+The live tests run against a real Home Assistant in Docker. `tests/ha/setup.sh`
+starts a fresh instance from `tests/ha/docker-compose.yml`, creates a test user
+and prints `HASS_URL` and `HASS_TOKEN` (a short lived access token, valid for
+30 minutes):
+
+```bash
+eval "$(tests/ha/setup.sh)"
+cargo test --test live_test -- --ignored --test-threads=1
+# restarts and freezes (docker pause) the instance to exercise reconnection
+cargo test --test live_restart_test -- --ignored --test-threads=1
+docker compose -f tests/ha/docker-compose.yml down
+```
+
+Set `HA_VERSION` (e.g. `HA_VERSION=2026.11`) to test another Home Assistant
+release. CI runs the live tests on every pull request and weekly against the
+latest release.
 
 ## Example usage
 
@@ -76,7 +96,9 @@ and restores the event subscriptions, so the `Receiver` you got from
   again as soon as the session is back up.
 * Reconnection uses an exponential backoff between 1s and 60s, with jitter.
 * Subscriptions are restored after every reconnection, so the `Receiver` you
-  already hold keeps working. Its channel buffers 20 events: a consumer that
+  already hold keeps working, and its events keep the same `WSEvent::id`: pass
+  that id to `unsubscribe_event`. The channel buffers
+  `ReconnectOptions::event_buffer` events (1024 by default): a consumer that
   falls further behind loses events (a warning is logged) instead of stalling the
   connection for every other command and subscription.
 * Commands are only accepted while the session is `Connected`; before
@@ -86,7 +108,8 @@ and restores the event subscriptions, so the `Receiver` you got from
 * A client that never authenticated has no session to restore, so it ends up
   `Closed` when its connection drops — create a new client in that case.
 * A ping heartbeat every 30s detects connections that look alive but stopped
-  answering (sleeping machine, NAT timeout, dead peer).
+  answering (sleeping machine, NAT timeout, dead peer). Each reconnection attempt
+  is bounded by `handshake_timeout`, so an unreachable server cannot stall it.
 * The state of the connection is observable through
   `client.connection_state()` and `client.watch_connection_state()`.
 
