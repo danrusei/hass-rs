@@ -29,13 +29,17 @@ docker run -d --name="home-assistant" -v /PATH_TO_YOUR_CONFIG:/config -v /etc/lo
 `cargo test` runs the unit tests and the tests against a scripted mock server.
 
 The live tests run against a real Home Assistant in Docker. `tests/ha/setup.sh`
-starts a fresh instance from `tests/ha/docker-compose.yml`, creates a test user
-and prints `HASS_URL` and `HASS_TOKEN` (a short lived access token, valid for
-30 minutes):
+starts a fresh instance from `tests/ha/docker-compose.yml`, with an nginx TLS
+proxy on port 8443 and a test certificate authority, creates a test user and
+prints `HASS_URL`, `HASS_TLS_URL`, `HASS_CA` and `HASS_TOKEN` (a short lived
+access token, valid for 30 minutes):
 
 ```bash
 eval "$(tests/ha/setup.sh)"
 cargo test --test live_test -- --ignored --test-threads=1
+# wss:// through the TLS proxy on port 8443, trusting the test CA
+SSL_CERT_FILE=$HASS_CA cargo test --test live_tls_test \
+    --features rustls-tls-native-roots -- --ignored --test-threads=1
 # restarts and freezes (docker pause) the instance to exercise reconnection
 cargo test --test live_restart_test -- --ignored --test-threads=1
 docker compose -f tests/ha/docker-compose.yml down
@@ -44,6 +48,30 @@ docker compose -f tests/ha/docker-compose.yml down
 Set `HA_VERSION` (e.g. `HA_VERSION=2026.11`) to test another Home Assistant
 release. CI runs the live tests on every pull request and weekly against the
 latest release.
+
+## TLS (`wss://`)
+
+Home Assistant behind https (Nabu Casa, a reverse proxy, or its own
+certificate) is reached with a `wss://` url, e.g.
+`wss://homeassistant.example.com/api/websocket`. Pick the TLS implementation
+with a crate feature:
+
+| Feature | TLS library | Trusted certificates |
+|---|---|---|
+| `rustls-tls` (default) | rustls, pure Rust | Mozilla's public root certificates, built in |
+| `rustls-tls-native-roots` | rustls, pure Rust | the certificates installed on the machine, or `SSL_CERT_FILE` / `SSL_CERT_DIR` |
+| `native-tls` | the platform's (OpenSSL on Linux, needs `libssl-dev`) | the platform's |
+
+Use `rustls-tls-native-roots` or `native-tls` when Home Assistant uses a
+certificate from your own certificate authority, and install that authority on
+the machine (or point `SSL_CERT_FILE` at it):
+
+```toml
+hass-rs = { version = "0.6", default-features = false, features = ["rustls-tls-native-roots"] }
+```
+
+With `default-features = false` and no TLS feature only `ws://` urls work, and a
+`wss://` url fails with `TlsFeatureNotEnabled`.
 
 ## Example usage
 
@@ -151,6 +179,7 @@ reconnecting.
     * [x] Restore event subscriptions
     * [x] Ping heartbeat to detect half-open connections
   * [x] Authenticate using long-lived access tokens
+  * [x] TLS (`wss://`) with rustls or native-tls
   * [ ] Authenticate using OAuth2 (TBD)
 * [x] Call a service
 * [x] Subscribe

@@ -5,6 +5,7 @@ use super::handshake::{ConnectionEnd, Handshake};
 use super::options::{ConnectionState, ReconnectOptions};
 use super::state::{Outbound, Shared};
 use super::tasks::{heartbeat_task, reader_task, wait_dead, writer_task, WsStream};
+use super::tls;
 
 use futures_util::StreamExt;
 use std::sync::Arc;
@@ -13,7 +14,6 @@ use tokio::sync::mpsc::{channel, Receiver};
 use tokio::sync::oneshot::Receiver as OneShotReceiver;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Capacity of the supervisor -> socket writer queue.
@@ -103,8 +103,8 @@ fn close(shared: &Shared) {
 /// cannot stall the supervisor for minutes.
 async fn reconnect(shared: &Shared) -> Option<WsStream> {
     let limit = shared.options.handshake_timeout;
-    match timeout(limit, connect_async(&shared.url)).await {
-        Ok(Ok((ws, _))) => Some(ws),
+    match timeout(limit, tls::connect(&shared.url)).await {
+        Ok(Ok(ws)) => Some(ws),
         Ok(Err(err)) => {
             log::warn!("reconnect attempt failed: {err:#}");
             None

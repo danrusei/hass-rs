@@ -11,6 +11,9 @@
   `HassClient::connection_state` and `HassClient::watch_connection_state`.
 - `ReconnectOptions::event_buffer`, the capacity of the subscription channels
   (1024 by default).
+- TLS support for `wss://` urls through the crate features `rustls-tls`
+  (default), `rustls-tls-native-roots` and `native-tls`. Before, every `wss://`
+  url failed with `TlsFeatureNotEnabled`. Based on #30 by @tyculus.
 - Live tests against a real Home Assistant in Docker (`tests/ha/`), run in CI on
   every pull request and weekly against the latest release.
 

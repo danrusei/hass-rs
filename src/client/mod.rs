@@ -11,13 +11,15 @@
 //! - `state`: the bookkeeping shared with the background tasks,
 //! - `supervisor`: the reconnect loop,
 //! - `handshake`: re-authentication and re-subscription after a reconnect,
-//! - `tasks`: the reader, writer and heartbeat of one websocket session.
+//! - `tasks`: the reader, writer and heartbeat of one websocket session,
+//! - `tls`: opening the socket, with TLS for `wss://` urls.
 
 mod handshake;
 mod options;
 mod state;
 mod supervisor;
 mod tasks;
+mod tls;
 
 pub use options::{ConnectionState, ReconnectOptions};
 
@@ -37,7 +39,6 @@ use tokio::sync::mpsc::{channel, Receiver};
 use tokio::sync::oneshot::{self, Sender as OneShotSender};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout, Instant};
-use tokio_tungstenite::connect_async;
 
 /// Capacity of the client -> supervisor command queue.
 const OUTBOUND_QUEUE: usize = 20;
@@ -68,6 +69,10 @@ pub struct HassClient {
 impl HassClient {
     /// Connect to the Home Assistant websocket API.
     ///
+    /// `url` is a `ws://` or, with one of the TLS crate features (`rustls-tls`
+    /// is on by default), a `wss://` url, e.g.
+    /// `wss://homeassistant.example.com/api/websocket`.
+    ///
     /// The connection is supervised: when it is lost the client reconnects and
     /// restores authentication and subscriptions on its own.
     pub async fn new(url: &str) -> HassResult<Self> {
@@ -76,7 +81,7 @@ impl HassClient {
 
     /// Connect with an explicit reconnection policy.
     pub async fn new_with_options(url: &str, options: ReconnectOptions) -> HassResult<Self> {
-        let (ws, _) = connect_async(url).await?;
+        let ws = tls::connect(url).await?;
 
         let (message_tx, message_rx) = channel(OUTBOUND_QUEUE);
         let (state_tx, state_rx) = watch::channel(ConnectionState::Connecting);
