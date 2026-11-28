@@ -1,0 +1,12 @@
+# A throwaway Home Assistant instance for the live tests of hass-rs.
+# Start it with tests/ha/setup.sh, which also creates a user and an access token.
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:${HA_VERSION:-stable}
+    container_name: hass-rs-test
+    ports:
+      - "8123:8123"
+    volumes:
+      # Only the configuration file is mounted: the state Home Assistant writes
+      # stays inside the container and is discarded with it.
+      - ./configuration.yaml:/config/configuration.yaml:ro

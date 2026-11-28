@@ -5,23 +5,81 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # Weekly run against the latest Home Assistant release, to catch changes of
+  # its websocket API before users do.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 
 jobs:
-  build:
+  check:
+    name: Lint, build and unit tests
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v2
-      - name: Build
-        run: cargo build --verbose
-      - name: Run example get_cmds
-        run: cargo test --example get_cmds
-      - name: Run example call_service
-        run: cargo test --example call_service
-      - name: Run example subscribe_event
-        run: cargo test --example subscribe_event
-      - name: Run tests
-        run: cargo test --verbose
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets
+      - name: Docs
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # The library target alone: the dev-dependencies enable every tokio
+      # feature and would hide a missing one.
+      - name: Build library
+        run: cargo build
+      - name: Build examples
+        run: cargo build --examples
+      - name: Tests
+        run: cargo test
+
+  live:
+    name: Live tests (Home Assistant ${{ matrix.ha_version }})
+    runs-on: ubuntu-latest
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        ha_version: [stable]
+    env:
+      HA_VERSION: ${{ matrix.ha_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build tests
+        run: cargo test --no-run --tests
+
+      - name: Start Home Assistant
+        run: tests/ha/setup.sh
+
+      - name: Live tests
+        run: cargo test --test live_test -- --ignored --test-threads=1
+
+      - name: Example get_cmds
+        run: cargo run --example get_cmds
+
+      # Last: these restart and freeze the instance.
+      - name: Restart and freeze tests
+        run: cargo test --test live_restart_test -- --ignored --test-threads=1 --nocapture
+        env:
+          RUST_LOG: hass_rs=info
+
+      - name: Home Assistant logs
+        if: failure()
+        run: docker compose -f tests/ha/docker-compose.yml logs --tail 300
+
+      - name: Stop Home Assistant
+        if: always()
+        run: docker compose -f tests/ha/docker-compose.yml down
