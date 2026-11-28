@@ -1,0 +1,25 @@
+# Minimal Home Assistant configuration for the hass-rs live tests.
+# Only the integrations the client talks to are loaded, which keeps startup fast.
+homeassistant:
+  name: hass-rs test
+  unit_system: metric
+  time_zone: UTC
+  latitude: 52.37
+  longitude: 4.89
+  elevation: 0
+  currency: EUR
+  country: NL
+
+http:
+api:
+config:
+onboarding:
+repairs:
+logger:
+  default: warning
+
+# Entities the tests read and toggle.
+input_boolean:
+  hass_rs_test:
+    name: hass-rs test switch
+    initial: false
