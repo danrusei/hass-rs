@@ -28,8 +28,16 @@ jobs:
 
       - name: Format
         run: cargo fmt --all --check
-      - name: Clippy
+      - name: Clippy (default features, rustls-tls)
         run: cargo clippy --all-targets
+      - name: Clippy (no TLS)
+        run: cargo clippy --all-targets --no-default-features
+      - name: Clippy (rustls-tls-native-roots)
+        run: cargo clippy --all-targets --no-default-features --features rustls-tls-native-roots
+      - name: Clippy (native-tls)
+        run: cargo clippy --all-targets --no-default-features --features native-tls
+      - name: Clippy (all features)
+        run: cargo clippy --all-targets --all-features
       - name: Docs
         run: cargo doc --no-deps
         env:
@@ -42,6 +50,8 @@ jobs:
         run: cargo build --examples
       - name: Tests
         run: cargo test
+      - name: Tests without TLS
+        run: cargo test --no-default-features
 
   live:
     name: Live tests (Home Assistant ${{ matrix.ha_version }})
@@ -69,6 +79,17 @@ jobs:
 
       - name: Example get_cmds
         run: cargo run --example get_cmds
+
+      - name: TLS tests (rustls-tls, test CA untrusted)
+        run: cargo test --test live_tls_test -- --ignored --test-threads=1
+      - name: TLS tests (rustls-tls-native-roots)
+        run: >-
+          SSL_CERT_FILE=$HASS_CA cargo test --test live_tls_test
+          --features rustls-tls-native-roots -- --ignored --test-threads=1
+      - name: TLS tests (native-tls)
+        run: >-
+          SSL_CERT_FILE=$HASS_CA cargo test --test live_tls_test
+          --no-default-features --features native-tls -- --ignored --test-threads=1
 
       # Last: these restart and freeze the instance.
       - name: Restart and freeze tests

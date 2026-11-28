@@ -10,3 +10,15 @@ services:
       # Only the configuration file is mounted: the state Home Assistant writes
       # stays inside the container and is discarded with it.
       - ./configuration.yaml:/config/configuration.yaml:ro
+
+  # https / wss:// on port 8443, signed by the test CA in tls/ca.pem.
+  proxy:
+    image: nginx:alpine
+    container_name: hass-rs-test-proxy
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./tls:/etc/nginx/tls:ro
+    depends_on:
+      - homeassistant
