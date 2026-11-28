@@ -19,10 +19,11 @@ docker run -d --name="home-assistant" -v /PATH_TO_YOUR_CONFIG:/config -v /etc/lo
 * Login to the Home Assistant web interface: <http://localhost:8123/>
 * Go to `Profile` --> `Long-Lived Access Tokens` and create a token to be used by hass_rs client
 * Set the environment variable ***export HASS_TOKEN=<YOUR_TOKEN_HERE>***
-* Run the example scripts:
-  * `cargo run --example get_cmds`
-  * `cargo run --example call_service`
-  * `cargo run --example subscribe_event`
+* Run the examples (set `HASS_URL` for another server, `wss://` works too):
+  * `cargo run --example get_cmds` - config, states, services, panels, registries and issues
+  * `cargo run --example call_service -- light.kitchen` - toggle an entity and wait for its new state
+  * `cargo run --example subscribe_event` - print `state_changed` events until Ctrl+C, then unsubscribe
+  * `cargo run --example reconnect` - watch the client reconnect while you restart Home Assistant
 
 ## Running the tests
 
@@ -78,36 +79,25 @@ With `default-features = false` and no TLS feature only `ws://` urls work, and a
 Check the [Example folder](https://github.com/danrusei/hass-rs/tree/master/examples) for additional details on how to use various hass-rs functions.
 
 ```rust
-use hass_rs::client::HassClient;
+use hass_rs::HassClient;
 use std::env::var;
-use std::sync::OnceLock;
-
-static TOKEN: OnceLock<String> = OnceLock::new();
+use std::error::Error;
 
 #[tokio::main]
-async fn main() {
-    let url = "ws://localhost:8123/api/websocket";
+async fn main() -> Result<(), Box<dyn Error>> {
+    let token = var("HASS_TOKEN").expect("set HASS_TOKEN to a long lived access token");
 
-    println!("Connecting to - {}", url);
-    let client = HassClient::new(url).await.expect("Failed to connect");
+    let client = HassClient::new("ws://localhost:8123/api/websocket").await?;
+    client.auth_with_longlivedtoken(&token).await?;
 
-    let token = TOKEN.get_or_init(|| {
-        var("HASS_TOKEN").expect("please set up the HASS_TOKEN env variable before running this")
-    });
+    let config = client.get_config().await?;
+    println!("Home Assistant {}", config.version);
 
-    client
-        .auth_with_longlivedtoken(token)
-        .await
-        .expect("Not able to authenticate");
-
-    println!("WebSocket connection and authentication works\n");
-
-    println!("Getting the Config:\n");
-    let cmd2 = client
-        .get_config()
-        .await
-        .expect("Unable to retrieve the Config");
-    println!("config: {}\n", cmd2);
+    let mut events = client.subscribe_event("state_changed").await?;
+    while let Some(event) = events.recv().await {
+        println!("{:?} changed", event.event.data.entity_id);
+    }
+    Ok(())
 }
 ```
 

@@ -77,8 +77,11 @@ jobs:
       - name: Live tests
         run: cargo test --test live_test -- --ignored --test-threads=1
 
-      - name: Example get_cmds
-        run: cargo run --example get_cmds
+      - name: Examples
+        run: |
+          cargo run --example get_cmds
+          cargo run --example call_service -- input_boolean.hass_rs_test
+          cargo run --example subscribe_event -- state_changed 2
 
       - name: TLS tests (rustls-tls, test CA untrusted)
         run: cargo test --test live_tls_test -- --ignored --test-threads=1

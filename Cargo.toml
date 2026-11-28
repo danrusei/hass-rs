@@ -40,16 +40,3 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 [dev-dependencies]
 env_logger = "0.11.12"
 tokio = { version = "1.54", features = ["full"] }
-
-[[example]]
-name = "get_cmds"
-path = "examples/get_cmds.rs"
-
-[[example]]
-name = "call_service"
-path = "examples/call_service.rs"
-
-[[example]]
-name = "subscribe_event"
-path = "examples/subscribe_event.rs"
-
