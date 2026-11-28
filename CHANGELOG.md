@@ -26,6 +26,12 @@
 - **Breaking:** `Response::Event` holds a `Box<WSEvent>`.
 - **Breaking:** `HassRegistryDevice::name` is an `Option<String>`; Home
   Assistant sends `null` for devices without a name.
+- **Breaking:** updated to `tokio-tungstenite` 0.30, whose error and message
+  types appear in `HassError::TungsteniteError` and
+  `HassError::UnexpectedMessage`. Also updated `parking_lot` to 0.13 and
+  raised the minimum versions of the other dependencies to their latest
+  releases (`tokio` 1.54, `serde` 1.0.229, `serde_json` 1.0.154, `futures-util`
+  0.3.34, `thiserror` 2.0.21, `log` 0.4.35).
 
 ### Fixed
 
